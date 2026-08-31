@@ -2,13 +2,39 @@ import { z } from "zod";
 
 export const ResolveInputSchema = z
   .object({
+    id: z.string().trim().min(1).max(200).optional(),
+    url: z.string().url("url must be a valid absolute URL").optional(),
+    tmdb_id: z.string().trim().min(1).max(32).optional(),
+    title: z.string().trim().min(1).max(300).optional(),
+    sources: z
+      .array(z.string().url("source must be a valid absolute URL"))
+      .max(8)
+      .optional(),
+  })
+  .strict()
+  .refine((value) => Boolean(value.id || value.url), {
+    message: "Either id or url is required",
+    path: ["id"],
+  });
+
+export type ResolveInput = z.infer<typeof ResolveInputSchema>;
+
+export const PrefetchItemSchema = z
+  .object({
+    id: z.string().trim().min(1).max(200),
     url: z.string().url("url must be a valid absolute URL"),
     tmdb_id: z.string().trim().min(1).max(32).optional(),
     title: z.string().trim().min(1).max(300).optional(),
+    sources: z
+      .array(z.string().url("source must be a valid absolute URL"))
+      .max(8)
+      .optional(),
   })
   .strict();
 
-export type ResolveInput = z.infer<typeof ResolveInputSchema>;
+export const PrefetchRequestSchema = z.object({
+  items: z.array(PrefetchItemSchema).min(1).max(100),
+});
 
 export const SubtitleSchema = z.object({
   lang: z.string(),

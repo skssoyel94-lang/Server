@@ -7,7 +7,9 @@ import {
   type Route,
 } from "playwright";
 import { access, constants, readdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import path from "node:path";
+import { promisify } from "node:util";
 import { ResolverError } from "./extraction-pool";
 import type {
   ResolveInput,
@@ -18,6 +20,7 @@ import type {
 
 const MAX_PAGE_TEXT = 400_000;
 const COUNTDOWN_WAIT_MS = 10_000;
+const execFileAsync = promisify(execFile);
 const BLOCKED_HOST_PATTERNS = [
   /(^|\.)doubleclick\.net$/i,
   /(^|\.)googlesyndication\.com$/i,
@@ -342,7 +345,7 @@ function buildResolution(
   }
 
   const title = cleanTitle(input.title ?? snapshot.title ?? pageUrl.hostname);
-  const seasons = buildSeasons(streams);
+  const seasons = buildSeasons(streams, resolvedItems);
   const result: Omit<ResolveResult, "execution_time_ms"> = {
     title,
     streams,
@@ -438,10 +441,15 @@ function detectServer(label: string, candidateUrl: URL, pageUrl: URL) {
   return titleCase(candidateUrl.hostname.split(".")[0]);
 }
 
-function buildSeasons(streams: ResolvedStream[]) {
+function buildSeasons(streams: ResolvedStream[], items: PageItem[]) {
+  const contextByUrl = new Map(
+    items.map((item) => [item.url, `${item.label} ${item.url}`]),
+  );
   const grouped = new Map<number, Map<number, ResolvedStream[]>>();
   for (const stream of streams) {
-    const episode = parseEpisode(`${stream.stream_url} ${stream.server}`);
+    const episode = parseEpisode(
+      contextByUrl.get(stream.stream_url) ?? `${stream.stream_url} ${stream.server}`,
+    );
     if (!episode) continue;
     const episodes = grouped.get(episode.season) ?? new Map();
     const current = episodes.get(episode.episode) ?? [];
@@ -554,6 +562,11 @@ function hostMatches(hostname: string, allowedHost: string) {
 async function findManagedChromium() {
   const configured = process.env["BROWSER_EXECUTABLE_PATH"];
   if (configured) return configured;
+
+  const systemChromium = await execFileAsync("which", ["chromium"])
+    .then(({ stdout }) => stdout.trim())
+    .catch(() => "");
+  if (systemChromium) return systemChromium;
 
   const cacheRoots = [
     process.env["PLAYWRIGHT_BROWSERS_PATH"],

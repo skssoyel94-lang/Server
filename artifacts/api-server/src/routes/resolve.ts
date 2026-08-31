@@ -1,19 +1,14 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { ResolverError, ExtractionPool } from "../lib/extraction-pool";
-import { resolveMedia } from "../lib/media-resolver";
+import { ResolutionService } from "../lib/resolution-service";
 import {
+  PrefetchRequestSchema,
   ResolveInputSchema,
-  ResolveResponseSchema,
   type ResolveInput,
 } from "../lib/media-types";
 import { requireApiKey } from "../middlewares/api-key";
 
 const router: IRouter = Router();
-const maxRuntimeMs = 30_000;
-const pool = new ExtractionPool(
-  readPositiveInt(process.env["RESOLVER_CONCURRENCY"], 3, 8),
-  readPositiveInt(process.env["RESOLVER_MAX_QUEUE"], 32, 200),
-);
+const resolutionService = new ResolutionService();
 
 router.post("/resolve/stream", requireApiKey, async (req, res, next) => {
   try {
@@ -24,12 +19,28 @@ router.post("/resolve/stream", requireApiKey, async (req, res, next) => {
   }
 });
 
+router.post("/resolve/prefetch", requireApiKey, async (req, res, next) => {
+  try {
+    const { items } = PrefetchRequestSchema.parse(req.body);
+    const queue = resolutionService.enqueuePrefetch(items);
+    res.status(202).json({
+      success: true,
+      ...queue,
+      ...resolutionService.stats,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get("/resolve/stream", requireApiKey, async (req, res, next) => {
   try {
     const input = ResolveInputSchema.parse({
+      id: queryValue(req.query["id"]),
       url: req.query["url"],
-      tmdb_id: req.query["tmdb_id"],
-      title: req.query["title"],
+      tmdb_id: queryValue(req.query["tmdb_id"]),
+      title: queryValue(req.query["title"]),
+      sources: querySources(req.query["sources"]),
     });
     await handleResolution(input, req, res);
   } catch (error) {
@@ -42,32 +53,34 @@ async function handleResolution(
   req: Request,
   res: Response,
 ) {
-  const startedAt = Date.now();
-  const result = await pool.run(
-    (signal) => resolveMedia(input, signal),
-    maxRuntimeMs,
-  );
-  const response = ResolveResponseSchema.parse({
-    success: true,
-    ...result,
-    execution_time_ms: Date.now() - startedAt,
-  });
+  const result = await resolutionService.resolve(input);
+  res.setHeader("X-Cache", result.cacheHit ? "HIT" : "MISS");
   req.log.info(
     {
-      targetHost: new URL(input.url).hostname,
-      streamCount: response.streams.length,
-      executionTimeMs: response.execution_time_ms,
-      pool: pool.stats,
+      cacheKey: result.key,
+      cacheHit: result.cacheHit,
+      targetHost: input.url ? new URL(input.url).hostname : undefined,
+      streamCount: result.response.streams.length,
+      executionTimeMs: result.response.execution_time_ms,
+      pool: resolutionService.stats.browser_pool,
     },
     "Media resolution completed",
   );
-  res.json(response);
+  res.json(result.response);
 }
 
-function readPositiveInt(value: string | undefined, fallback: number, max: number) {
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) return fallback;
-  return Math.min(parsed, max);
+function queryValue(value: unknown) {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
+  return undefined;
+}
+
+function querySources(value: unknown) {
+  const values = Array.isArray(value) ? value : [value];
+  return values
+    .flatMap((item) => (typeof item === "string" ? item.split(",") : []))
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 export { router as resolveRouter };

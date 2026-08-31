@@ -1,0 +1,1 @@
+- [Playwright runtime](playwright-runtime.md) — prefer the Nix-provided Chromium binary when the downloaded browser lacks shared libraries.
