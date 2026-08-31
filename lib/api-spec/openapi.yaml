@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: resolver
+    description: Headless media resolution operations
 paths:
   /healthz:
     get:
@@ -24,7 +26,90 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /resolve/stream:
+    post:
+      operationId: resolveStream
+      tags: [resolver]
+      summary: Resolve media streams from an authorized source page
+      description: |
+        Opens an authorized public media page in a short-lived headless browser,
+        filters non-essential requests, and returns normalized stream metadata.
+        The resolver does not bypass CAPTCHAs, authentication, DRM, or access controls.
+      security:
+        - apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveRequest"
+      responses:
+        "200":
+          description: Resolved stream metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolveResponse"
+        "400":
+          description: Invalid request
+        "401":
+          description: Invalid or missing API key
+        "404":
+          description: No direct streams found
+        "429":
+          description: Resolver queue is full
+        "502":
+          description: Target page could not be resolved
+        "504":
+          description: Resolution exceeded 30 seconds
+    get:
+      operationId: resolveStreamGet
+      tags: [resolver]
+      summary: Resolve media streams with a URL query parameter
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - name: url
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+        - name: tmdb_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: title
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Resolved stream metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResolveResponse"
+        "400":
+          description: Invalid request
+        "401":
+          description: Invalid or missing API key
+        "404":
+          description: No direct streams found
+        "429":
+          description: Resolver queue is full
+        "502":
+          description: Target page could not be resolved
+        "504":
+          description: Resolution exceeded 30 seconds
 components:
+  securitySchemes:
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
   schemas:
     HealthStatus:
       type: object
@@ -33,4 +118,90 @@ components:
           type: string
       required:
         - status
+    ResolveRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        url:
+          type: string
+          format: uri
+        tmdb_id:
+          type: string
+        title:
+          type: string
+      required:
+        - url
+    Subtitle:
+      type: object
+      properties:
+        lang:
+          type: string
+        url:
+          type: string
+          format: uri
+      required: [lang, url]
+    Stream:
+      type: object
+      properties:
+        quality:
+          type: string
+        server:
+          type: string
+        stream_url:
+          type: string
+          format: uri
+        audio:
+          type: array
+          items:
+            type: string
+        subtitles:
+          type: array
+          items:
+            $ref: "#/components/schemas/Subtitle"
+        size:
+          type: string
+      required: [quality, server, stream_url, audio]
+    Episode:
+      type: object
+      properties:
+        episode:
+          type: integer
+        title:
+          type: string
+        streams:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stream"
+      required: [episode, streams]
+    Season:
+      type: object
+      properties:
+        season:
+          type: integer
+        episodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Episode"
+      required: [season, episodes]
+    ResolveResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          const: true
+        tmdb_id:
+          type: string
+        title:
+          type: string
+        streams:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stream"
+        seasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/Season"
+        execution_time_ms:
+          type: integer
+      required: [success, title, streams, execution_time_ms]
 
