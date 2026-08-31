@@ -80,6 +80,9 @@ export async function resolveMedia(
   input: ResolveInput,
   signal: AbortSignal,
 ): Promise<Omit<ResolveResult, "execution_time_ms">> {
+  if (!input.url) {
+    throw new ResolverError("url is required for stream resolution", 400, "invalid_url");
+  }
   assertSafeTarget(input.url);
 
   let browser: Browser | undefined;
